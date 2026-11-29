@@ -53,7 +53,10 @@
 มอเตอร์ทำให้เซนเซอร์อ่านค่าผิด (20–30 cm ตอนถังแห้ง) — เฟิร์มแวร์จึงข้ามการอ่านค่าระหว่างเซอร์โว/รีเลย์ทำงาน และต้องได้ค่าที่นิ่งก่อนจึงจะนำไปใช้
 
 ## คำสั่ง Serial Monitor (115200)
-`gate` `barrier` `pump` `house` (สลับ), `gate1/gate0` … `house1/house0`, `mode`, `auto`, `calibrate`, `pumptest`, `sim=3.5`, `simoff`, `wdbg`
+`gate` `barrier` `pump` `house` (สลับ), `gate1/gate0` … `house1/house0`, `mode`, `auto`, `calibrate`, `pumptest`, `sim=3.5`, `simoff`, `wdbg`, `install`
+
+### โหมดติดตั้ง (`install`)
+ส่งเซอร์โวทุกตัวไปตำแหน่งฐาน (ประตูปิด 0°, ที่กั้นยกเก็บ 0°, ยกบ้านระดับพื้น ซ้าย 0° / ขวา 180°) ปิดปั๊ม และล็อกไม่ให้อัตโนมัติขยับอะไร — ใส่แขนเซอร์โวตอนนี้ เสร็จแล้วพิมพ์ `auto` เพื่อออก
 
 ## Web Interface
 - WiFi AP: `SmartHouse` / รหัส `12345678` (มี captive portal)

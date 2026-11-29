@@ -83,6 +83,7 @@ ESP8266WebServer server(80);
 DNSServer dns;                           // captive portal: มือถือเด้งหน้าเว็บเอง
 
 bool autoMode = true;                    // false = ควบคุมเองจากเว็บ
+bool installMode = false;                // true = โหมดติดตั้ง ล็อกเซอร์โวไว้ที่ตำแหน่งฐาน
 bool gateOpen = false, barrierDown = false, pumpOn = false, houseUp = false;
 
 uint32_t carSeenSince = 0, carLastSeen = 0;
@@ -335,6 +336,8 @@ small{color:#666}
  <div class="row"><span>ตัวบ้าน</span><button id="house" onclick="cmd('house')">-</button></div>
  <small>กดปุ่มอุปกรณ์ = เปลี่ยนเป็นโหมดควบคุมเอง</small>
 </div>
+<div class="card"><button class="mode" id="inst" onclick="cmd('install')">โหมดติดตั้ง: เซอร์โวทุกตัวไปตำแหน่งฐาน</button>
+ <small id="insthint">ประตูปิด / ที่กั้นยกเก็บ / บ้านอยู่พื้น แล้วหยุดอัตโนมัติ - ใส่แขนเซอร์โวตอนนี้ เสร็จแล้วกดปุ่มโหมดด้านบนเพื่อกลับอัตโนมัติ</small></div>
 <div class="card"><button onclick="cmd('calibrate')">วัดความสูงตู้ใหม่ (ตู้ต้องแห้ง)</button>
  <a href="/test" style="float:right;margin-top:8px">หน้าทดสอบ &rarr;</a></div>
 <script>
@@ -346,6 +349,8 @@ function show(s){
  document.getElementById('lvinfo').textContent='ระดับ 1 = '+s.l1+' ซม. / ระดับ 2 = '+s.l2+' ซม.';
  const st=document.getElementById('st');st.textContent=thState[s.state];st.className='st '+s.state;
  document.getElementById('car').textContent=s.car<0?'ไม่พบ':s.car.toFixed(1)+' ซม.';
+ document.getElementById('inst').className='mode'+(s.install?' on':'');
+ document.getElementById('inst').textContent=s.install?'กำลังอยู่ในโหมดติดตั้ง (ล็อกไว้)':'โหมดติดตั้ง: เซอร์โวทุกตัวไปตำแหน่งฐาน';
  const m=document.getElementById('mode');m.textContent=s.auto?'โหมด: อัตโนมัติ':'โหมด: ควบคุมเอง (กดเพื่อกลับอัตโนมัติ)';m.className='mode'+(s.auto?' on':'');
  for(const k in label){const b=document.getElementById(k);b.textContent=label[k][+s[k]];b.className=s[k]?'on':'';}
 }
@@ -474,20 +479,43 @@ void sendStatus() {
   snprintf(json, sizeof(json),
     "{\"water\":%.1f,\"waterOk\":%s,\"l1\":%.1f,\"l2\":%.1f,\"state\":\"%s\",\"car\":%.1f,"
     "\"carLimit\":%.1f,\"auto\":%s,\"gate\":%s,\"barrier\":%s,\"pump\":%s,\"house\":%s,"
-    "\"sim\":%s,\"realWater\":%.1f,\"waterRaw\":%.1f,\"sensorH\":%.1f}",
+    "\"sim\":%s,\"realWater\":%.1f,\"waterRaw\":%.1f,\"sensorH\":%.1f,\"install\":%s}",
     curLevel(), waterSensorOk ? "true" : "false", LEVEL1_CM, LEVEL2_CM,
     stateName[floodState], lastCarCm, CAR_DISTANCE_CM,
     autoMode ? "true" : "false", gateOpen ? "true" : "false", barrierDown ? "true" : "false",
     pumpOn ? "true" : "false", houseUp ? "true" : "false",
-    simOn ? "true" : "false", waterLevelCm, lastWaterRawCm, SENSOR_HEIGHT_CM);
+    simOn ? "true" : "false", waterLevelCm, lastWaterRawCm, SENSOR_HEIGHT_CM,
+    installMode ? "true" : "false");
   server.send(200, "application/json", json);
 }
 
 // คำสั่งเดียวกันใช้ได้ทั้งจากเว็บและ Serial Monitor
 // toggle: gate / barrier / pump / house   สั่งตรง: gate1 gate0 barrier1 ... house0
-// อื่นๆ : mode / auto / calibrate / pumptest / sim=3.5 / simoff
+// อื่นๆ : mode / auto / calibrate / pumptest / sim=3.5 / simoff / install
+// โหมดติดตั้ง: ส่งเซอร์โวทุกตัวไปตำแหน่งฐาน แล้วหยุดอัตโนมัติ ไม่ให้อะไรขยับระหว่างประกอบ
+//   ประตูรั้ว = ปิด (0°)   ที่กั้นน้ำ = ยกเก็บ (0°)   ยกบ้าน = ระดับพื้น (ซ้าย 0° / ขวา 180°)
+// ใส่แขนเซอร์โวตอนอยู่ในโหมดนี้ ให้ตรงกับตำแหน่ง "ปิด/เก็บ/บ้านอยู่พื้น" ของตัวบ้านจริง
+void enterInstallMode() {
+  installMode = true;
+  autoMode = false;
+  simOn = false;
+  pumpOffAt = 0;
+  setPump(false);
+  setGate(false);   gateServo.write(GATE_CLOSED);
+  setBarrier(false); if (!BARRIER_360) barrierServo.write(BARRIER_UP);
+  setHouse(false);                       // ยกบ้านค่อยๆ ลดลงสู่ฐาน (กันบ้านกระแทกถ้าติดตั้งแล้ว)
+  writeLift(liftAngle);
+  Serial.println("[INSTALL] all servos at base position, automation OFF. type 'auto' when done");
+}
+
 void doCmd(const String& c) {
-  if (c == "mode") {
+  if (c != "install" && c != "wdbg" && installMode) {
+    if (c == "auto" || c == "mode") installMode = false;
+    else { Serial.println("[INSTALL] locked - type 'auto' to exit install mode"); return; }
+  }
+  if (c == "install") {
+    enterInstallMode();
+  } else if (c == "mode") {
     autoMode = !autoMode;
     if (autoMode) { applyFloodState(); if (floodState == NORMAL) setGate(false); }
   } else if (c == "auto") {
